@@ -1,0 +1,145 @@
+name: Build SMK-37 Pro with WHEEL only
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-wheel-pro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git curl tar bzip2 xz-utils \
+            libharfbuzz-dev libfribidi-dev libraqm-dev
+          python -m pip install --upgrade pip
+          python -m pip install Pillow fonttools numpy
+
+      - name: Select SMK-dee 1.6.1 source
+        run: |
+          test -f source/smk-dee-1.6.1/tools/build.py
+          echo "SRC=source/smk-dee-1.6.1" >> "$GITHUB_ENV"
+
+      - name: Enable WHEEL only (keep all other legacy engines retired)
+        shell: bash
+        run: |
+          cd source/smk-dee-1.6.1
+          python - <<'PY'
+          from pathlib import Path
+
+          def replace(path, old, new, count=1):
+              p = Path(path)
+              s = p.read_text()
+              found = s.count(old)
+              if found != count:
+                  raise SystemExit(f"PATCH STOP: {path}: expected {count} match(es), found {found}; source differs")
+              p.write_text(s.replace(old, new))
+              print(f"patched {path}: {count} replacement(s)")
+
+          # Independent build switch: WHEEL is enabled while MELODEE_LEGACY_EXTRAS stays 0.
+          replace("firmware/src/core.h",
+              "#endif\n#define MELODEE_PROPHET 1\n",
+              "#endif\n#ifndef MELODEE_WHEEL\n#define MELODEE_WHEEL 1\n#endif\n#define MELODEE_PROPHET 1\n")
+          replace("firmware/src/core.h",
+              "#define NENG_SHOWN (6u + MELODEE_SLICE + 6u * MELODEE_LEGACY_EXTRAS)",
+              "#define NENG_SHOWN (6u + MELODEE_SLICE + 6u * MELODEE_LEGACY_EXTRAS + MELODEE_WHEEL)")
+
+          # Reserve every historical engine index; enable only engine 7 (WHEEL).
+          replace("firmware/src/engines.c",
+              "#if MELODEE_LEGACY_EXTRAS\n    case ENGI_PHYS: return sizeof(phys_slot_t) * PHYS_POLY;\n    case 7: return sizeof(drw_part_t);\n#endif",
+              "#if MELODEE_LEGACY_EXTRAS\n    case ENGI_PHYS: return sizeof(phys_slot_t) * PHYS_POLY;\n#endif\n#if MELODEE_WHEEL\n    case 7: return sizeof(drw_part_t);\n#endif")
+          replace("firmware/src/engines.c",
+              "#if MELODEE_LEGACY_EXTRAS\n    &ENG_WHEEL,\n#else\n    &ENG_RETIRED,                /* 7: retired WHEEL; stored ID reserved */\n#endif",
+              "#if MELODEE_WHEEL\n    &ENG_WHEEL,\n#else\n    &ENG_RETIRED,                /* 7: retired WHEEL; stored ID reserved */\n#endif")
+          replace("firmware/src/engines.c",
+              "#else\n    ENGI_CZ, 3,                   /* CZ-1 SID */\n#endif",
+              "#else\n    ENGI_CZ, 3,                   /* CZ-1 SID */\n#if MELODEE_WHEEL\n    7,                            /* WHEEL */\n#endif\n#endif")
+          replace("firmware/src/engines.c",
+              "return e == ENGI_DIGITAL || (!MELODEE_LEGACY_EXTRAS && (e == 2u || e == 5u || e == 6u || e == 7u || e == 9u || e == 11u));",
+              "return e == ENGI_DIGITAL || (!MELODEE_LEGACY_EXTRAS && (e == 2u || e == 5u || e == 6u || (e == 7u && !MELODEE_WHEEL) || e == 9u || e == 11u));")
+
+          # The WHEEL label remains visible in the editor's engine list.
+          replace("firmware/src/params.c",
+              'MELODEE_LEGACY_EXTRAS ? "TRIO" : "-", MELODEE_LEGACY_EXTRAS ? "WHEEL" : "-"',
+              'MELODEE_LEGACY_EXTRAS ? "TRIO" : "-", MELODEE_WHEEL ? "WHEEL" : "-"')
+
+          # Keep the drawbar graph and its redraw invalidation active for WHEEL alone.
+          replace("firmware/src/ui_graph.c", "#if MELODEE_LEGACY_EXTRAS\nstatic void graph_wheel", "#if MELODEE_WHEEL\nstatic void graph_wheel")
+          replace("firmware/src/ui_graph.c",
+              "((MELODEE_LEGACY_EXTRAS && t->eng_req % NENGINES == 7u) || t->eng_req % NENGINES == ENGI_FM6)",
+              "((MELODEE_WHEEL && t->eng_req % NENGINES == 7u) || t->eng_req % NENGINES == ENGI_FM6)")
+          replace("firmware/src/ui_graph.c",
+              "#if MELODEE_LEGACY_EXTRAS\n                if (pg->scope == SC_ENGINE && t->eng_req % NENGINES == 7u) graph_wheel(t, c);",
+              "#if MELODEE_WHEEL\n                if (pg->scope == SC_ENGINE && t->eng_req % NENGINES == 7u) graph_wheel(t, c);")
+
+          # WHEEL is rendered on the normal audio path, not the batch path.
+          replace("firmware/src/mix.c", "#if MELODEE_BATCH_AUDIO && !MELODEE_LEGACY_EXTRAS", "#if MELODEE_BATCH_AUDIO && !MELODEE_LEGACY_EXTRAS && !MELODEE_WHEEL", count=4)
+
+          # Fail closed if any intended switch did not take effect.
+          core = Path("firmware/src/core.h").read_text()
+          eng = Path("firmware/src/engines.c").read_text()
+          assert "#define MELODEE_LEGACY_EXTRAS 0" in core
+          assert "#define MELODEE_WHEEL 1" in core
+          assert "#if MELODEE_WHEEL\n    &ENG_WHEEL," in eng
+          assert "#if MELODEE_LEGACY_EXTRAS\n    &ENG_FORMANT," in eng
+          assert "#if MELODEE_LEGACY_EXTRAS\n    &ENG_PHYS," in eng
+          print("WHEEL-only source configuration checks passed")
+          PY
+
+      - name: Cache JieLi compiler and AC79 SDK tools
+        id: jieli-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.jieli
+            source/smk-dee-1.6.1/sdk
+          key: jieli-ac79-wl82-v1-${{ runner.os }}-${{ hashFiles('source/smk-dee-1.6.1/tools/get_toolchain.sh') }}
+
+      - name: Download JieLi compiler
+        if: steps.jieli-cache.outputs.cache-hit != 'true'
+        run: |
+          cd source/smk-dee-1.6.1
+          chmod +x tools/get_toolchain.sh
+          tools/get_toolchain.sh "$HOME/.jieli"
+
+      - name: Download AC79 SDK tools
+        if: steps.jieli-cache.outputs.cache-hit != 'true'
+        run: |
+          cd source/smk-dee-1.6.1
+          git clone --depth 1 --filter=blob:none --sparse \
+            --branch AC79NN_SDK_V1.2.1_2023-12-13 \
+            https://gitee.com/Jieli-Tech/fw-AC79_AIoT_SDK.git sdk
+          git -C sdk sparse-checkout set cpu/wl82/tools
+
+      - name: Build SMK-37 Pro firmware
+        env:
+          MELODEE_DUAL_CORE: '1'
+          MELODEE_SYS_CLK: '0'
+          JIELI_TOOLCHAIN: ${{ github.workspace }}/.jieli/toolchain
+        run: |
+          cd source/smk-dee-1.6.1
+          export JIELI_TOOLCHAIN="$HOME/.jieli/toolchain"
+          python tools/build.py --board smk37 --model pro --sdk sdk/cpu/wl82/tools
+
+      - name: Upload .fwsc artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: smk-dee-1.6.1-pro-wheel-only
+          path: |
+            source/smk-dee-1.6.1/build/*.fwsc
+            source/smk-dee-1.6.1/build/melodee.bin
+            source/smk-dee-1.6.1/build/loader/ota.bin
+          if-no-files-found: error
+          retention-days: 14

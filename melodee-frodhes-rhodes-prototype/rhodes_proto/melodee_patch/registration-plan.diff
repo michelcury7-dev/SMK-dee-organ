@@ -1,0 +1,20 @@
+--- a/firmware/src/core.h
++++ b/firmware/src/core.h
+@@
+-#define NENGINES 20
++/* Append-only: IDs 0..19 retain their historical meaning. */
++#define ENGI_RHODES 20u
++#define NENGINES 21
+@@
+-#define NENG_SHOWN (...)
++/* Add one selectable engine only after the DSP adapter is implemented. */
++
+--- a/firmware/src/engines.c
++++ b/firmware/src/engines.c
+@@
+-/* Add ENG_RHODES to ENGINES[] at index 20, add its state-size accessor,
+- * append ENGI_RHODES to ENGINE_ORDER, and increment NENG_SHOWN. */
++/* Add ENG_RHODES to ENGINES[] at index 20, add its state-size accessor,
++ * append ENGI_RHODES to ENGINE_ORDER, and increment NENG_SHOWN.
++ * Do not apply this plan until adapter/eng_rhodes_proto.c is replaced by
++ * the real per-instance DSP port. */

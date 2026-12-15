@@ -20,7 +20,7 @@
 typedef struct {
     int32_t x1[RMK1_MODES];
     int32_t y1[RMK1_MODES], y2[RMK1_MODES];
-    int32_t a1[RMK1_MODES], a2[RMK1_MODES], b0[RMK1_MODES];
+    int64_t a1[RMK1_MODES], a2[RMK1_MODES], b0[RMK1_MODES];
     uint32_t inc_key;
     int16_t decay_key, tine_key;
     uint32_t hammer_ph;
@@ -45,44 +45,43 @@ static rmk1_voice_t *rmk1_voice(track_t *t, voice_t *v)
     return &rmk1_part((uint32_t)(t - trk) % NPART)->v[(uint32_t)(v - t->v) % RMK1_POLY];
 }
 
-/* Q15 pole radius: decay 0..127 maps from a short tine to a long tone bar. */
-static int32_t rmk1_radius(int32_t decay, uint32_t tine)
+/* Q30 resonator poles: Q15 cannot represent the very small per-sample
+ * losses needed for a piano tine/tone bar to ring for seconds. */
+static int32_t rmk1_loss(int32_t decay, uint32_t tine)
 {
     int32_t d = clamp(decay, 0, 127);
-    int32_t lo = tine ? 31900 : 32400;
-    int32_t hi = tine ? 32735 : 32760;
-    return lo + (hi - lo) * d / 127;
+    int32_t fast = tine ? 900000 : 500000;
+    int32_t slow = tine ? 24000 : 3000;
+    return fast - ((fast - slow) * d / 127);
 }
 static void rmk1_coeff(rmk1_voice_t *v, uint32_t base_inc, int32_t decay, int32_t tine)
 {
     static const uint8_t ratio[RMK1_MODES] = {1, 7, 20};
+    const int64_t one = (int64_t)1 << 30;
     for (uint32_t k = 0; k < RMK1_MODES; ++k) {
         uint64_t wide = (uint64_t)base_inc * ratio[k];
         uint32_t inc = (uint32_t)(wide > 0x70000000ull ? 0x70000000ull : wide);
-        int32_t radius = rmk1_radius(k ? tine : decay, k != 0u);
+        int64_t radius = one - rmk1_loss(k ? tine : decay, k != 0u);
         int32_t c = sine_i(inc + 0x40000000u);
-        int32_t r2 = (radius * radius) >> 15;
+        int64_t r2 = (radius * radius) >> 30;
         v->a1[k] = (2 * radius * c) >> 15;
         v->a2[k] = r2;
-        v->b0[k] = 32767 - r2;
+        v->b0[k] = one - r2;
     }
     v->inc_key = base_inc;
     v->decay_key = (int16_t)decay;
     v->tine_key = (int16_t)tine;
 }
 
-/* One stable resonator sample. The input difference gives a band-pass impulse
- * response; all states remain Q15-ish and are clamped against pathological
- * feedback at the lowest notes / longest decay settings. */
+/* Stable second-order resonator; coefficients and recursive poles are Q30,
+ * while the signal state remains Q15. */
 static inline int32_t rmk1_resonate(rmk1_voice_t *v, uint32_t k, int32_t x)
 {
-    int32_t y = (int32_t)(((int64_t)v->b0[k] * (x - v->x1[k])) >> 15)
-              + (((int64_t)v->a1[k] * v->y1[k]) >> 15)
-              - (((int64_t)v->a2[k] * v->y2[k]) >> 15);
+    int32_t y = (int32_t)(((v->b0[k] * (x - v->x1[k])) >> 30)
+              + ((v->a1[k] * v->y1[k]) >> 30)
+              - ((v->a2[k] * v->y2[k]) >> 30));
     v->x1[k] = x;
     v->y2[k] = v->y1[k];
-    /* Keep recursive state in Q15 range; 64-bit products above prevent
-     * overflow before the shift, including the doubled pole coefficient. */
     v->y1[k] = clamp(y, -32768, 32767);
     return v->y1[k];
 }
@@ -103,14 +102,14 @@ static void rmk1_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
 {
     rmk1_voice_t *V = rmk1_voice(t, v);
     const int16_t *p = t->p;
-    int32_t ham = clamp(p[P_E4], 0, 127);
+    int32_t ham = clamp(p[P_E0], 0, 127);
     int32_t dec = 96;
     int32_t tine = 96;
-    int32_t tone_level = clamp(p[P_E5], 0, 127);
+    int32_t tone_level = clamp(p[P_E1], 0, 127);
     int32_t tine_level = 80;
-    int32_t pickup = clamp(p[P_E6], 0, 127);
+    int32_t pickup = clamp(p[P_E2], 0, 127);
     int32_t symmetry = 64;
-    int32_t buzz = clamp(p[P_E7], 0, 127);
+    int32_t buzz = clamp(p[P_E3], 0, 127);
     int32_t i;
     if (n > CTL) n = CTL;
     if (!V->valid || V->inc_key != m->inc || V->decay_key != dec || V->tine_key != tine) {
@@ -135,10 +134,10 @@ static void rmk1_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
         /* Damper closes after key-up: the resonant bars decay naturally,
          * but are progressively damped instead of ringing indefinitely. */
         if (!V->gate) {
-            V->damper = (V->damper * 32100) >> 15;
+            V->damper = (V->damper * 32760) >> 15;
             for (uint32_t k = 0; k < RMK1_MODES; ++k) {
-                V->y1[k] = mulq15(V->y1[k], 32100);
-                V->y2[k] = mulq15(V->y2[k], 32100);
+                V->y1[k] = mulq15(V->y1[k], 32760);
+                V->y2[k] = mulq15(V->y2[k], 32760);
             }
             tone = mulq15(tone, V->damper);
             tine_a = mulq15(tine_a, V->damper);
@@ -161,76 +160,31 @@ static void rmk1_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
     }
 }
 
-/* Rhodes-owned ADSR. The editor's first page controls this envelope independently
- * of the common track envelope; the second page controls the physical tone. */
-static int rmk1_done(track_t *t, voice_t *v)
-{
-    rmk1_voice_t *V = rmk1_voice(t, v);
-    const int16_t *p = t->p;
-    int32_t sustain = clamp(p[P_E2], 0, 127) << 17;
-    if (v->stage == 4u) { V->env_q24 = 0; V->env_stage = 0u; return 1; }
-    if (!v->gate && V->env_stage > 0u && V->env_stage < 3u)
-        V->env_stage = 3u;
-    switch (V->env_stage) {
-    case 1:
-        V->env_q24 += ENV_LIN[clamp(p[P_E0], 0, 127)];
-        if (V->env_q24 >= (1 << 24)) {
-            V->env_q24 = 1 << 24;
-            V->env_stage = 2u;
-        }
-        break;
-    case 2:
-        V->env_q24 += mulq16(sustain - V->env_q24, ENV_EXP[clamp(p[P_E1], 0, 127)]);
-        break;
-    case 3:
-        V->env_q24 -= mulq16(V->env_q24, ENV_EXP[clamp(p[P_E3], 0, 127)]);
-        if (V->env_q24 < (1 << 12)) {
-            V->env_q24 = 0;
-            V->env_stage = 0u;
-        }
-        break;
-    default:
-        V->env_q24 = 0;
-        V->env_stage = 0u;
-        return 1;
-    }
-    return 0;
-}
-static int32_t rmk1_amp(track_t *t, voice_t *v, int32_t unused)
-{
-    rmk1_voice_t *V = rmk1_voice(t, v);
-    (void)t; (void)unused;
-    return mulq15(clamp(V->env_q24 >> 9, 0, 32767), (int32_t)v->vel * 258);
-}
-
 static const preset_t RMK1_PRESETS[] = {
-    {"MK1 INIT", {16, 72, 104, 56, 78, 84, 88, 12}, {0, 70, 127, 48}, 0, 0},
-    {"MK1 SOFT", {30, 88, 82, 72, 64, 48, 78, 4}, {0, 80, 127, 56}, 0, 0},
-    {"MK1 BELL", {4, 52, 118, 38, 72, 112, 94, 22}, {0, 60, 127, 42}, 0, 0},
-    {"MK1 TINE", {12, 66, 100, 48, 58, 110, 90, 8}, {0, 72, 127, 46}, 0, 0},
-    {"MK1 DARK", {22, 96, 92, 84, 112, 42, 70, 2}, {0, 90, 127, 60}, 0, 0},
+    {"MK1 INIT", {78, 84, 88, 12, 0, 0, 0, 0}, {0, 70, 127, 48}, 0, 0},
+    {"MK1 SOFT", {64, 48, 78, 4, 0, 0, 0, 0}, {0, 80, 127, 56}, 0, 0},
+    {"MK1 BELL", {72, 112, 94, 22, 0, 0, 0, 0}, {0, 60, 127, 42}, 0, 0},
+    {"MK1 TINE", {58, 110, 90, 8, 0, 0, 0, 0}, {0, 72, 127, 46}, 0, 0},
+    {"MK1 DARK", {112, 42, 70, 2, 0, 0, 0, 0}, {0, 90, 127, 60}, 0, 0},
 };
 
 static const engine_t ENG_RHODES_MK1 = {
     .name = "EP-MK1",
-    .page_title = {"ENVELOPE", "TONE"},
+    .page_title = {"TONE", "-"},
     .edit = {
-        {"ATTACK", F_TIME, 0, 127, 16, 0, 0},
-        {"DECAY", F_TIME, 0, 127, 72, 0, 0},
-        {"SUSTAIN", F_PCT, 0, 127, 104, 0, 0},
-        {"RELEASE", F_TIME, 0, 127, 56, 0, 0},
-        {"HAMMER", F_PCT, 0, 127, 92, 0, 0},
-        {"TONE", F_PCT, 0, 127, 78, 0, 0},
+        {"HAMMER", F_PCT, 0, 127, 78, 0, 0},
+        {"TONE", F_PCT, 0, 127, 84, 0, 0},
         {"PICKUP", F_PCT, 0, 127, 88, 0, 0},
         {"BUZZ", F_PCT, 0, 127, 12, 0, 0},
+        {"-", F_INT, 0, 0, 0, 0, 0},
+        {"-", F_INT, 0, 0, 0, 0, 0},
+        {"-", F_INT, 0, 0, 0, 0, 0},
+        {"-", F_INT, 0, 0, 0, 0, 0},
     },
     .presets = RMK1_PRESETS,
     .npresets = NELEM(RMK1_PRESETS),
     .poly = RMK1_POLY,
     .note_on = rmk1_note_on,
     .render = rmk1_render,
-    .amp = rmk1_amp,
-    .ownenv = 1,
-    .done = rmk1_done,
     .knob = {P_E0, P_E1, P_E5, P_E6},
 };

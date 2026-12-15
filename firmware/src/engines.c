@@ -14,7 +14,6 @@
 #include "eng_formant.c"
 #include "eng_trio.c"
 #include "eng_wheel.c"
-#include "eng_rhodes_mk1.c"
 #include "eng_phys.c"           /* PHYS: DaisySP physical models (phys_dsp.c, MIT) */
 #include "eng_drum.c"           /* DRUM: synthesized 808 circuits (drum_808.c), the 909, a C64's SID (drum_sid.c) */
 #include "eng_noise.c"
@@ -42,6 +41,7 @@ static const engine_t ENG_RETIRED = {         /* 13 without MELODEE_SLICE: reser
 /* Each track owns only its selected engine's working state. Simple engines
  * use voice_t alone. State is released after the old engine's switch fade. */
 #include "resources.c"
+#include "eng_rhodes_mk1.c"
 static uint32_t eng_state_size(uint32_t e)
 {
     switch (e) {

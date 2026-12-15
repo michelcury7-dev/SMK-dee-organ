@@ -28,7 +28,8 @@ typedef struct {
     int32_t damper;
     int32_t lp, hp;
     int32_t noise;
-    uint8_t gate, valid;
+    uint8_t gate, valid, env_stage;
+    int32_t env_q24;
 } rmk1_voice_t;
 
 typedef struct {
@@ -91,6 +92,8 @@ static void rmk1_note_on(track_t *t, voice_t *v)
     rmk1_voice_t *V = rmk1_voice(t, v);
     memset(V, 0, sizeof(*V));
     V->hammer_env = 32767;
+    V->env_stage = 1;
+    V->env_q24 = 0;
     V->damper = 32767;
     V->noise = (int32_t)(0x6D2B79F5u ^ ((uint32_t)v->note * 0x9E3779B9u) ^ (uint32_t)(t - trk));
     V->gate = 1;
@@ -102,11 +105,11 @@ static void rmk1_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
     const int16_t *p = t->p;
     int32_t ham = clamp(p[P_E0], 0, 127);
     int32_t dec = clamp(p[P_E1], 0, 127);
-    int32_t tine = clamp(p[P_E3], 0, 127);
-    int32_t tone_level = clamp(p[P_E2], 0, 127);
-    int32_t tine_level = clamp(p[P_E4], 0, 127);
-    int32_t pickup = clamp(p[P_E5], 0, 127);
-    int32_t symmetry = clamp(p[P_E6], 0, 127);
+    int32_t tine = clamp(p[P_E5], 0, 127);
+    int32_t tone_level = clamp(p[P_E4], 0, 127);
+    int32_t tine_level = clamp(p[P_E5], 0, 127);
+    int32_t pickup = clamp(p[P_E6], 0, 127);
+    int32_t symmetry = 64;
     int32_t buzz = clamp(p[P_E7], 0, 127);
     int32_t i;
     if (n > CTL) n = CTL;
@@ -158,25 +161,66 @@ static void rmk1_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
     }
 }
 
+/* Rhodes-owned ADSR. The editor's first page controls this envelope independently
+ * of the common track envelope; the second page controls the physical tone. */
+static int rmk1_done(track_t *t, voice_t *v)
+{
+    rmk1_voice_t *V = rmk1_voice(t, v);
+    const int16_t *p = t->p;
+    int32_t sustain = clamp(p[P_E2], 0, 127) << 17;
+    if (!v->gate && V->env_stage > 0u && V->env_stage < 3u)
+        V->env_stage = 3u;
+    switch (V->env_stage) {
+    case 1:
+        V->env_q24 += ENV_LIN[clamp(p[P_E0], 0, 127)];
+        if (V->env_q24 >= (1 << 24)) {
+            V->env_q24 = 1 << 24;
+            V->env_stage = 2u;
+        }
+        break;
+    case 2:
+        V->env_q24 += mulq16(sustain - V->env_q24, ENV_EXP[clamp(p[P_E1], 0, 127)]);
+        break;
+    case 3:
+        V->env_q24 -= mulq16(V->env_q24, ENV_EXP[clamp(p[P_E3], 0, 127)]);
+        if (V->env_q24 < (1 << 12)) {
+            V->env_q24 = 0;
+            V->env_stage = 0u;
+        }
+        break;
+    default:
+        V->env_q24 = 0;
+        V->env_stage = 0u;
+        return 1;
+    }
+    return 0;
+}
+static int32_t rmk1_amp(track_t *t, voice_t *v, int32_t unused)
+{
+    rmk1_voice_t *V = rmk1_voice(t, v);
+    (void)t; (void)unused;
+    return mulq15(clamp(V->env_q24 >> 9, 0, 32767), (int32_t)v->vel * 258);
+}
+
 static const preset_t RMK1_PRESETS[] = {
-    {"MK1 INIT", {92, 92, 78, 96, 84, 88, 64, 12}, {0, 70, 127, 48}, 0, 0},
-    {"MK1 SOFT", {58, 104, 64, 112, 48, 78, 60, 4}, {0, 80, 127, 56}, 0, 0},
-    {"MK1 BELL", {110, 68, 72, 64, 112, 94, 76, 22}, {0, 60, 127, 42}, 0, 0},
-    {"MK1 TINE", {100, 84, 58, 84, 110, 90, 70, 8}, {0, 72, 127, 46}, 0, 0},
-    {"MK1 DARK", {76, 112, 112, 104, 42, 70, 58, 2}, {0, 90, 127, 60}, 0, 0},
+    {"MK1 INIT", {16, 72, 104, 56, 78, 84, 88, 12}, {0, 70, 127, 48}, 0, 0},
+    {"MK1 SOFT", {30, 88, 82, 72, 64, 48, 78, 4}, {0, 80, 127, 56}, 0, 0},
+    {"MK1 BELL", {4, 52, 118, 38, 72, 112, 94, 22}, {0, 60, 127, 42}, 0, 0},
+    {"MK1 TINE", {12, 66, 100, 48, 58, 110, 90, 8}, {0, 72, 127, 46}, 0, 0},
+    {"MK1 DARK", {22, 96, 92, 84, 112, 42, 70, 2}, {0, 90, 127, 60}, 0, 0},
 };
 
 static const engine_t ENG_RHODES_MK1 = {
     .name = "EP-MK1",
-    .page_title = {"HAMMER", "PICKUP"},
+    .page_title = {"ENVELOPE", "TONE"},
     .edit = {
-        {"HAM", F_PCT, 0, 127, 92, 0, 0},
-        {"DECAY", F_PCT, 0, 127, 92, 0, 0},
+        {"ATTACK", F_TIME, 0, 127, 16, 0, 0},
+        {"DECAY", F_TIME, 0, 127, 72, 0, 0},
+        {"SUSTAIN", F_PCT, 0, 127, 104, 0, 0},
+        {"RELEASE", F_TIME, 0, 127, 56, 0, 0},
+        {"HAMMER", F_PCT, 0, 127, 92, 0, 0},
         {"TONE", F_PCT, 0, 127, 78, 0, 0},
-        {"TINE DEC", F_PCT, 0, 127, 96, 0, 0},
-        {"TINE", F_PCT, 0, 127, 84, 0, 0},
         {"PICKUP", F_PCT, 0, 127, 88, 0, 0},
-        {"SYMM", F_PCT, 0, 127, 64, 0, 0},
         {"BUZZ", F_PCT, 0, 127, 12, 0, 0},
     },
     .presets = RMK1_PRESETS,
@@ -184,5 +228,8 @@ static const engine_t ENG_RHODES_MK1 = {
     .poly = RMK1_POLY,
     .note_on = rmk1_note_on,
     .render = rmk1_render,
-    .knob = {P_E0, P_E1, P_E4, P_E5},
+    .amp = rmk1_amp,
+    .ownenv = 1,
+    .done = rmk1_done,
+    .knob = {P_E0, P_E1, P_E5, P_E6},
 };

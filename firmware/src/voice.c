@@ -788,7 +788,9 @@ static __attribute__((noinline)) uint32_t track_render_audio(track_t *t, int32_t
             continue;
         {
             AP_START(env_start);
-            env = env_tick(t, v);
+            /* Engines with their own envelope (FM6, Rhodes, etc.) own both
+             * amplitude and voice lifetime; do not let the shared ADSR end them. */
+            env = e->ownenv ? 32767 : env_tick(t, v);
             if (e->ownenv && v->active) {               /* the engine's envelopes (FM6): they end the voice */
                 if (e->done(t, v)) {                    /* its last block, faded out (the engine's state goes on */
                     v->active = v->gate = 0;            /* one more block, as Dexed's) */

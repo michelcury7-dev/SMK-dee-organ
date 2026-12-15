@@ -133,7 +133,7 @@ static void rmk1_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
         V->lp += (raw - V->lp) >> 4;
         hp = raw - (V->lp >> 1);
         shaped = softclip(clamp((hp * (128 + pickup)) >> 7, -98304, 98304));
-        shaped += ((symmetry - 64) * shaped * shaped) >> 20;
+        shaped += (int32_t)(((int64_t)(symmetry - 64) * shaped * shaped) >> 20);
         if (buzz) {
             nz = (int32_t)(noise32(&V->noise) >> 17) - 16384;
             shaped += (nz * buzz) >> 9;

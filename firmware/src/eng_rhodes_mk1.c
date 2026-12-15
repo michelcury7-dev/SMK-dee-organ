@@ -103,12 +103,12 @@ static void rmk1_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
     rmk1_voice_t *V = rmk1_voice(t, v);
     const int16_t *p = t->p;
     int32_t ham = clamp(p[P_E0], 0, 127);
-    int32_t dec = 96;
-    int32_t tine = 96;
+    int32_t dec = clamp(p[P_E4], 0, 127);
+    int32_t tine = clamp(p[P_E5], 0, 127);
     int32_t tone_level = clamp(p[P_E1], 0, 127);
-    int32_t tine_level = 80;
+    int32_t tine_level = clamp(p[P_E6], 0, 127);
     int32_t pickup = clamp(p[P_E2], 0, 127);
-    int32_t symmetry = 64;
+    int32_t symmetry = clamp(p[P_E7], 0, 127);
     int32_t buzz = clamp(p[P_E3], 0, 127);
     int32_t i;
     if (n > CTL) n = CTL;
@@ -166,11 +166,11 @@ static void rmk1_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
 }
 
 static const preset_t RMK1_PRESETS[] = {
-    {"MK1 INIT", {78, 84, 88, 12, 0, 0, 0, 0}, {0, 70, 127, 48}, 0, 0},
-    {"MK1 SOFT", {64, 48, 78, 4, 0, 0, 0, 0}, {0, 80, 127, 56}, 0, 0},
-    {"MK1 BELL", {72, 112, 94, 22, 0, 0, 0, 0}, {0, 60, 127, 42}, 0, 0},
-    {"MK1 TINE", {58, 110, 90, 8, 0, 0, 0, 0}, {0, 72, 127, 46}, 0, 0},
-    {"MK1 DARK", {112, 42, 70, 2, 0, 0, 0, 0}, {0, 90, 127, 60}, 0, 0},
+    {"MK1 INIT", {78, 84, 88, 12, 96, 96, 80, 64}, {0, 70, 127, 48}, 0, 0},
+    {"MK1 SOFT", {64, 48, 78, 4, 112, 100, 72, 56}, {0, 80, 127, 56}, 0, 0},
+    {"MK1 BELL", {72, 112, 94, 22, 72, 116, 92, 42}, {0, 60, 127, 42}, 0, 0},
+    {"MK1 TINE", {58, 110, 90, 8, 84, 120, 100, 46}, {0, 72, 127, 46}, 0, 0},
+    {"MK1 DARK", {112, 42, 70, 2, 110, 72, 58, 60}, {0, 90, 127, 60}, 0, 0},
 };
 
 static const engine_t ENG_RHODES_MK1 = {
@@ -181,15 +181,15 @@ static const engine_t ENG_RHODES_MK1 = {
         {"TONE", F_PCT, 0, 127, 84, 0, 0},
         {"PICKUP", F_PCT, 0, 127, 88, 0, 0},
         {"BUZZ", F_PCT, 0, 127, 12, 0, 0},
-        {"-", F_INT, 0, 0, 0, 0, 0},
-        {"-", F_INT, 0, 0, 0, 0, 0},
-        {"-", F_INT, 0, 0, 0, 0, 0},
-        {"-", F_INT, 0, 0, 0, 0, 0},
+        {"TINE DEC", F_PCT, 0, 127, 96, 0, 0},
+        {"BAR DEC", F_PCT, 0, 127, 96, 0, 0},
+        {"TINE LVL", F_PCT, 0, 127, 80, 0, 0},
+        {"SYMMETRY", F_PCT, 0, 127, 64, 0, 0},
     },
     .presets = RMK1_PRESETS,
     .npresets = NELEM(RMK1_PRESETS),
     .poly = RMK1_POLY,
     .note_on = rmk1_note_on,
     .render = rmk1_render,
-    .knob = {P_E0, P_E1, P_E2, P_E3},
+    .knob = {P_E4, P_E5, P_E6, P_E7},
 };

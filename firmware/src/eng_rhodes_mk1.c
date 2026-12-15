@@ -186,5 +186,5 @@ static const engine_t ENG_RHODES_MK1 = {
     .poly = RMK1_POLY,
     .note_on = rmk1_note_on,
     .render = rmk1_render,
-    .knob = {P_E0, P_E1, P_E5, P_E6},
+    .knob = {P_E0, P_E1, P_E2, P_E3},
 };

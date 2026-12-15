@@ -118,7 +118,7 @@ static void rmk1_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
     }
     if (V->gate && !v->gate) V->gate = 0;
     for (i = 0; i < (int32_t)n; ++i) {
-        int32_t hammer, tone, tine_a, tine_b, raw, shaped, hp, nz;
+        int32_t hammer, tone, tine_a, tine_b, raw, shaped, hp;
         /* EP-MK1 hammer: cosine-shaped, quickly decaying excitation. */
         V->hammer_ph += 0x01000000u + ((uint32_t)ham << 17);
         hammer = sine_i(V->hammer_ph + 0x40000000u);
@@ -152,9 +152,14 @@ static void rmk1_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
         hp = raw - (V->lp >> 1);
         shaped = softclip(clamp((hp * (128 + pickup)) >> 7, -98304, 98304));
         shaped += (int32_t)(((int64_t)(symmetry - 64) * shaped * shaped) >> 20);
+        /* Buzz is a pickup harmonic, not broadband noise. The previous
+         * white-noise injection produced audible hiss even on otherwise
+         * clean tine settings. Derive the buzz from the pickup waveform so
+         * its level follows the note and falls naturally with the resonators. */
         if (buzz) {
-            nz = (int32_t)(noise32(&V->noise) >> 17) - 16384;
-            shaped += (nz * buzz) >> 9;
+            int32_t b = mulq15(shaped, shaped);
+            int32_t polarity = shaped < 0 ? -1 : 1;
+            shaped += (polarity * b * buzz) >> 15;
         }
         out[i] += voice_amp(clamp(shaped, -32768, 32767), m, (uint32_t)i);
     }

@@ -74,12 +74,14 @@ static void rmk1_coeff(rmk1_voice_t *v, uint32_t base_inc, int32_t decay, int32_
  * feedback at the lowest notes / longest decay settings. */
 static inline int32_t rmk1_resonate(rmk1_voice_t *v, uint32_t k, int32_t x)
 {
-    int32_t y = ((v->b0[k] * (x - v->x1[k])) >> 15)
-              + ((v->a1[k] * v->y1[k]) >> 15)
-              - ((v->a2[k] * v->y2[k]) >> 15);
+    int32_t y = (int32_t)(((int64_t)v->b0[k] * (x - v->x1[k])) >> 15)
+              + (((int64_t)v->a1[k] * v->y1[k]) >> 15)
+              - (((int64_t)v->a2[k] * v->y2[k]) >> 15);
     v->x1[k] = x;
     v->y2[k] = v->y1[k];
-    v->y1[k] = clamp(y, -131000, 131000);
+    /* Keep recursive state in Q15 range; 64-bit products above prevent
+     * overflow before the shift, including the doubled pole coefficient. */
+    v->y1[k] = clamp(y, -32768, 32767);
     return v->y1[k];
 }
 

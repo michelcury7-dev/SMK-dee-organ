@@ -25,6 +25,7 @@ typedef struct {
     int16_t decay_key, tine_key;
     uint32_t hammer_ph;
     int32_t hammer_env;
+    int32_t damper;
     int32_t lp, hp;
     int32_t noise;
     uint8_t gate, valid;
@@ -90,6 +91,7 @@ static void rmk1_note_on(track_t *t, voice_t *v)
     rmk1_voice_t *V = rmk1_voice(t, v);
     memset(V, 0, sizeof(*V));
     V->hammer_env = 32767;
+    V->damper = 32767;
     V->noise = (int32_t)(0x6D2B79F5u ^ ((uint32_t)v->note * 0x9E3779B9u) ^ (uint32_t)(t - trk));
     V->gate = 1;
 }
@@ -127,6 +129,18 @@ static void rmk1_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
         tone = rmk1_resonate(V, 0, hammer);
         tine_a = rmk1_resonate(V, 1, hammer);
         tine_b = rmk1_resonate(V, 2, hammer);
+        /* Damper closes after key-up: the resonant bars decay naturally,
+         * but are progressively damped instead of ringing indefinitely. */
+        if (!V->gate) {
+            V->damper = (V->damper * 32100) >> 15;
+            for (uint32_t k = 0; k < RMK1_MODES; ++k) {
+                V->y1[k] = mulq15(V->y1[k], 32100);
+                V->y2[k] = mulq15(V->y2[k], 32100);
+            }
+            tone = mulq15(tone, V->damper);
+            tine_a = mulq15(tine_a, V->damper);
+            tine_b = mulq15(tine_b, V->damper);
+        }
         raw = mulq15(tone, tone_level * 258)
             + mulq15(tine_a, tine_level * 258)
             + mulq15(tine_b, tine_level * 180);

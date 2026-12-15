@@ -103,11 +103,11 @@ static void rmk1_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
 {
     rmk1_voice_t *V = rmk1_voice(t, v);
     const int16_t *p = t->p;
-    int32_t ham = clamp(p[P_E0], 0, 127);
-    int32_t dec = clamp(p[P_E1], 0, 127);
-    int32_t tine = clamp(p[P_E5], 0, 127);
-    int32_t tone_level = clamp(p[P_E4], 0, 127);
-    int32_t tine_level = clamp(p[P_E5], 0, 127);
+    int32_t ham = clamp(p[P_E4], 0, 127);
+    int32_t dec = 96;
+    int32_t tine = 96;
+    int32_t tone_level = clamp(p[P_E5], 0, 127);
+    int32_t tine_level = 80;
     int32_t pickup = clamp(p[P_E6], 0, 127);
     int32_t symmetry = 64;
     int32_t buzz = clamp(p[P_E7], 0, 127);
@@ -168,6 +168,7 @@ static int rmk1_done(track_t *t, voice_t *v)
     rmk1_voice_t *V = rmk1_voice(t, v);
     const int16_t *p = t->p;
     int32_t sustain = clamp(p[P_E2], 0, 127) << 17;
+    if (v->stage == 4u) { V->env_q24 = 0; V->env_stage = 0u; return 1; }
     if (!v->gate && V->env_stage > 0u && V->env_stage < 3u)
         V->env_stage = 3u;
     switch (V->env_stage) {

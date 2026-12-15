@@ -154,7 +154,6 @@ static void rmk1_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
             nz = (int32_t)(noise32(&V->noise) >> 17) - 16384;
             shaped += (nz * buzz) >> 9;
         }
-        if (!V->gate) shaped = (shaped * 7) >> 3;
         out[i] += voice_amp(clamp(shaped, -32768, 32767), m, (uint32_t)i);
     }
 }

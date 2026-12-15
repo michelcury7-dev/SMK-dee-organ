@@ -103,8 +103,9 @@ static void rmk1_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
     rmk1_voice_t *V = rmk1_voice(t, v);
     const int16_t *p = t->p;
     int32_t ham = clamp(p[P_E0], 0, 127);
-    int32_t dec = clamp(p[P_E4], 0, 127);
-    int32_t tine = clamp(p[P_E5], 0, 127);
+    /* P_E4 is TINE DEC and P_E5 is BAR DEC in the panel. */
+    int32_t dec = clamp(p[P_E5], 0, 127);
+    int32_t tine = clamp(p[P_E4], 0, 127);
     int32_t tone_level = clamp(p[P_E1], 0, 127);
     int32_t tine_level = clamp(p[P_E6], 0, 127);
     int32_t pickup = clamp(p[P_E2], 0, 127);

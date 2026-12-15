@@ -14,6 +14,7 @@
 #include "eng_formant.c"
 #include "eng_trio.c"
 #include "eng_wheel.c"
+#include "eng_rhodes_mk1.c"
 #include "eng_phys.c"           /* PHYS: DaisySP physical models (phys_dsp.c, MIT) */
 #include "eng_drum.c"           /* DRUM: synthesized 808 circuits (drum_808.c), the 909, a C64's SID (drum_sid.c) */
 #include "eng_noise.c"
@@ -56,6 +57,7 @@ static uint32_t eng_state_size(uint32_t e)
 #if MELODEE_LEGACY_EXTRAS || MELODEE_WHEEL
     case 7: return sizeof(drw_part_t);
 #endif
+    case ENGI_RHODES_MK1: return sizeof(rmk1_part_t);
 #if MELODEE_LEGACY_EXTRAS
     case 2:                                         /* (PHASE: CZ-1's core) */
 #endif
@@ -146,6 +148,7 @@ static const engine_t *const ENGINES[NENGINES] = {
     &ENG_CZ,                     /* 15: native Casio CZ-1 */
     &ENG_RETIRED, &ENG_RETIRED, &ENG_RETIRED, /* 16..18 reserved */
     &ENG_P5_TEST,                /* 19: Prophet (ANALOG's ID 0 stays reserved) */
+    &ENG_RHODES_MK1,             /* 20: EP-MK1 native electric piano */
 };
 
 /* a track's engine number as an index (the audio paths: a compare, cheaper than % NENGINES; a bad number: 0) */
@@ -184,6 +187,7 @@ static const uint8_t ENGINE_ORDER[NENG_SHOWN] = {
     7,                            /* WHEEL enabled independently of legacy extras */
 #endif
 #endif
+    ENGI_RHODES_MK1,             /* EP-MK1 native electric piano */
 #if MELODEE_SLICE
     13,                          /* SLICE */
 #endif

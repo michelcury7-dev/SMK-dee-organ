@@ -131,18 +131,10 @@ static void rmk1_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
         tone = rmk1_resonate(V, 0, hammer);
         tine_a = rmk1_resonate(V, 1, hammer);
         tine_b = rmk1_resonate(V, 2, hammer);
-        /* Damper closes after key-up: the resonant bars decay naturally,
-         * but are progressively damped instead of ringing indefinitely. */
-        if (!V->gate) {
-            V->damper = (V->damper * 32760) >> 15;
-            for (uint32_t k = 0; k < RMK1_MODES; ++k) {
-                V->y1[k] = mulq15(V->y1[k], 32760);
-                V->y2[k] = mulq15(V->y2[k], 32760);
-            }
-            tone = mulq15(tone, V->damper);
-            tine_a = mulq15(tine_a, V->damper);
-            tine_b = mulq15(tine_b, V->damper);
-        }
+        /* Key-up is handled by MeloDee's shared track envelope in
+         * voice_amp(). Do not apply a second fixed-rate pole damper here:
+         * that imposed an approximately 90 ms extra decay and truncated
+         * the EP-MK1 resonator tails regardless of the decay controls. */
         raw = mulq15(tone, tone_level * 258)
             + mulq15(tine_a, tine_level * 258)
             + mulq15(tine_b, tine_level * 180);
